@@ -3,43 +3,132 @@ on:
   push:
     branches: [naive]
     paths-ignore: [README.md]
-  release:
-    types: [published]
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: 'Release revision (1 creates vX.Y.Z-naive.1). Leave empty to build only.'
+        type: string
+        required: false
+
+permissions:
+  contents: read
 defaults:
   run:
     shell: bash
+env:
+  GO_VERSION: '1.27.5'
+  GOTOOLCHAIN: local
+  XCADDY_VERSION: v0.4.7
+
 jobs:
-  build_caddy_with_naive:
-    runs-on: ubuntu-22.04
-    env:
-      BUNDLE: caddy-forwardproxy-naive
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      caddy: ${{ steps.select.outputs.caddy }}
     steps:
-      - uses: actions/checkout@v4
-      - run: printf 'CADDY_VERSION=%s\n' "$(<CADDY_VERSION)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          pinned=$(<CADDY_VERSION)
+          version=$pinned
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            version=$(gh api repos/caddyserver/caddy/releases/latest --jq .tag_name)
+            if [[ "$GITHUB_EVENT_NAME" == schedule && "$version" == "$pinned" ]]; then
+              exit 0
+            fi
+          fi
+          [[ "$version" =~ ^v2\.[0-9]+\.[0-9]+$ ]]
+          if [[ -n "$REVISION" ]]; then
+            [[ "$GITHUB_REF" == refs/heads/naive && "$REVISION" =~ ^[1-9][0-9]*$ ]]
+            latest=$(curl --retry 3 -fsSL 'https://go.dev/VERSION?m=text' | sed -n '1p')
+            [[ "$latest" == "go$GO_VERSION" ]] || { echo "Review Go pin: latest is $latest"; exit 1; }
+          fi
+          echo "caddy=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.caddy != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      CADDY_VERSION: ${{ needs.version.outputs.caddy }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: caddyserver/caddy
           ref: ${{ env.CADDY_VERSION }}
           path: .caddy-bbr
-      - run: git -C .caddy-bbr apply "$GITHUB_WORKSPACE/caddy-sing-quic-bbrv1.patch"
-      - uses: actions/setup-go@v5
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ^1.26.x
-      - run: go install github.com/caddyserver/xcaddy/cmd/xcaddy@latest
-      - run: ~/go/bin/xcaddy build "$CADDY_VERSION" --replace "github.com/caddyserver/caddy/v2=$GITHUB_WORKSPACE/.caddy-bbr" --with "github.com/caddyserver/forwardproxy=$GITHUB_WORKSPACE"
-      - name: Pack naiveproxy assets
-        run: |
-          mkdir ${{ env.BUNDLE }}
-          cp caddy LICENSE README.md ${{ env.BUNDLE }}
-          tar cJf ${{ env.BUNDLE }}.tar.xz ${{ env.BUNDLE }}
-          openssl sha256 ./caddy >sha256sum.txt
-          echo "SHA256SUM=$(cut -d' ' -f2 sha256sum.txt)" >>$GITHUB_ENV
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.BUNDLE }}.tar.xz caddy executable sha256 ${{ env.SHA256SUM }}
-          path: sha256sum.txt
-      - name: Upload caddy assets
-        if: ${{ github.event_name == 'release' }}
-        run: gh release upload "${GITHUB_REF##*/}"  ${{ env.BUNDLE }}.tar.xz --clobber
+          go-version: ${{ env.GO_VERSION }}
+      - name: Build and verify native Linux binary
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CGO_ENABLED: '0'
+        run: |
+          [[ $(go env GOVERSION) == "go$GO_VERSION" ]]
+          [[ $(go env GOARCH) == "$ARCH" ]]
+          git -C .caddy-bbr apply "$GITHUB_WORKSPACE/caddy-sing-quic-bbrv1.patch"
+          go install "github.com/caddyserver/xcaddy/cmd/xcaddy@$XCADDY_VERSION"
+          bin="caddy-linux-$ARCH"
+          "$(go env GOPATH)/bin/xcaddy" build "$CADDY_VERSION" --output "$GITHUB_WORKSPACE/$bin" \
+            --replace "github.com/caddyserver/caddy/v2=$GITHUB_WORKSPACE/.caddy-bbr" \
+            --with "github.com/caddyserver/forwardproxy=$GITHUB_WORKSPACE"
+          [[ $(go version "$bin") == "$bin: go$GO_VERSION" ]]
+          [[ $(./"$bin" version) == "$CADDY_VERSION "* ]]
+          ./"$bin" list-modules > modules.txt
+          grep -Fxq http.handlers.forward_proxy modules.txt
+          if grep -Ex 'dns.providers.(alidns|cloudflare)' modules.txt; then exit 1; fi
+          go version -m "$bin" > build-info.txt
+          grep -F 'github.com/sagernet/sing-quic' build-info.txt
+          sha256sum "$bin" > "$bin.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: caddy-linux-${{ matrix.arch }}
+          path: |
+            caddy-linux-${{ matrix.arch }}
+            caddy-linux-${{ matrix.arch }}.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/naive' && inputs.revision != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: caddy-linux-*
+          merge-multiple: true
+      - name: Publish verified binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CADDY_VERSION: ${{ needs.version.outputs.caddy }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          cat caddy-linux-amd64.sha256 caddy-linux-arm64.sha256 > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          tag="$CADDY_VERSION-naive.$REVISION"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Caddy $tag" --latest \
+            --notes "Caddy $CADDY_VERSION with Naive forwardproxy and sing-quic BBRv1 for Linux amd64 and arm64. Built from $GITHUB_SHA with Go $GO_VERSION and xcaddy $XCADDY_VERSION. Verify downloads with SHA256SUMS and run chmod +x on the selected binary." \
+            caddy-linux-amd64 caddy-linux-arm64 SHA256SUMS
