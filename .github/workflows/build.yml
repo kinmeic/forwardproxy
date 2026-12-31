@@ -88,24 +88,33 @@ jobs:
           [[ $(go env GOARCH) == "$ARCH" ]]
           git -C .caddy-bbr apply "$GITHUB_WORKSPACE/caddy-sing-quic-bbrv1.patch"
           go install "github.com/caddyserver/xcaddy/cmd/xcaddy@$XCADDY_VERSION"
-          bin="caddy-linux-$ARCH"
-          "$(go env GOPATH)/bin/xcaddy" build "$CADDY_VERSION" --output "$GITHUB_WORKSPACE/$bin" \
+          "$(go env GOPATH)/bin/xcaddy" build "$CADDY_VERSION" --output "$GITHUB_WORKSPACE/caddy" \
             --replace "github.com/caddyserver/caddy/v2=$GITHUB_WORKSPACE/.caddy-bbr" \
             --with "github.com/caddyserver/forwardproxy=$GITHUB_WORKSPACE"
-          [[ $(go version "$bin") == "$bin: go$GO_VERSION" ]]
-          [[ $(./"$bin" version) == "$CADDY_VERSION "* ]]
-          ./"$bin" list-modules > modules.txt
+          [[ $(go version caddy) == "caddy: go$GO_VERSION" ]]
+          [[ $(./caddy version) == "$CADDY_VERSION "* ]]
+          ./caddy list-modules > modules.txt
           grep -Fxq http.handlers.forward_proxy modules.txt
           if grep -Ex 'dns.providers.(alidns|cloudflare)' modules.txt; then exit 1; fi
-          go version -m "$bin" > build-info.txt
+          go version -m caddy > build-info.txt
           grep -F 'github.com/sagernet/sing-quic' build-info.txt
-          sha256sum "$bin" > "$bin.sha256"
+      - name: Package and verify executable
+        run: |
+          archive="caddy-linux-$ARCH.tar.gz"
+          chmod 0755 caddy
+          tar --owner=0 --group=0 --numeric-owner -czf "$archive" caddy
+          [[ $(tar -tzf "$archive") == caddy ]]
+          mkdir unpacked
+          tar -xzf "$archive" -C unpacked
+          test -x unpacked/caddy
+          cmp caddy unpacked/caddy
+          sha256sum "$archive" > "$archive.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: caddy-linux-${{ matrix.arch }}
           path: |
-            caddy-linux-${{ matrix.arch }}
-            caddy-linux-${{ matrix.arch }}.sha256
+            caddy-linux-${{ matrix.arch }}.tar.gz
+            caddy-linux-${{ matrix.arch }}.tar.gz.sha256
           if-no-files-found: error
 
   publish:
@@ -119,16 +128,16 @@ jobs:
         with:
           pattern: caddy-linux-*
           merge-multiple: true
-      - name: Publish verified binaries
+      - name: Publish verified archives
         env:
           GH_TOKEN: ${{ github.token }}
           CADDY_VERSION: ${{ needs.version.outputs.caddy }}
           REVISION: ${{ inputs.revision }}
         run: |
-          cat caddy-linux-amd64.sha256 caddy-linux-arm64.sha256 > SHA256SUMS
+          cat caddy-linux-amd64.tar.gz.sha256 caddy-linux-arm64.tar.gz.sha256 > SHA256SUMS
           sha256sum --check --strict SHA256SUMS
           tag="$CADDY_VERSION-naive.$REVISION"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Caddy $tag" --latest \
-            --notes "Caddy $CADDY_VERSION with Naive forwardproxy and sing-quic BBRv1 for Linux amd64 and arm64. Built from $GITHUB_SHA with Go $GO_VERSION and xcaddy $XCADDY_VERSION. Verify downloads with SHA256SUMS and run chmod +x on the selected binary." \
-            caddy-linux-amd64 caddy-linux-arm64 SHA256SUMS
+            --notes "Caddy $CADDY_VERSION with Naive forwardproxy and sing-quic BBRv1 for Linux amd64 and arm64. Built from $GITHUB_SHA with Go $GO_VERSION and xcaddy $XCADDY_VERSION. Verify the archive against SHA256SUMS, then extract it with tar -xzf. Each archive contains one executable named caddy." \
+            caddy-linux-amd64.tar.gz caddy-linux-arm64.tar.gz SHA256SUMS
