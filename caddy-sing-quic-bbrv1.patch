@@ -17,7 +17,7 @@ diff --git a/listeners.go b/listeners.go
 diff --git a/modules/caddyhttp/server.go b/modules/caddyhttp/server.go
 --- a/modules/caddyhttp/server.go
 +++ b/modules/caddyhttp/server.go
-@@ -32,7 +32,9 @@
+@@ -32,6 +32,8 @@
  	"time"
  
  	"github.com/caddyserver/certmagic"
@@ -27,8 +27,7 @@ diff --git a/modules/caddyhttp/server.go b/modules/caddyhttp/server.go
 +	bbr "github.com/sagernet/sing-quic/congestion_meta2"
  	"go.uber.org/zap"
  	"go.uber.org/zap/zapcore"
- 
-@@ -1071,6 +1073,11 @@
+@@ -1091,6 +1093,11 @@
  			// listener and call ServeListener, so anything set here is ignored.
  			// The QUIC settings that actually apply are in NetworkAddress.ListenQUIC.
  			IdleTimeout: time.Duration(s.IdleTimeout),
@@ -67,3 +66,19 @@ diff --git a/go.mod b/go.mod
  	github.com/smallstep/certificates v0.30.2
  	github.com/smallstep/nosql v0.8.0
  	github.com/smallstep/truststore v0.13.0
+diff --git a/modules/caddyhttp/reverseproxy/reverseproxy.go b/modules/caddyhttp/reverseproxy/reverseproxy.go
+--- a/modules/caddyhttp/reverseproxy/reverseproxy.go
++++ b/modules/caddyhttp/reverseproxy/reverseproxy.go
+@@ -40,3 +40,3 @@
+ 	"github.com/dunglas/httpsfv"
+-	"github.com/quic-go/quic-go/http3"
++	"github.com/sagernet/quic-go/http3"
+ 	"go.uber.org/zap"
+diff --git a/modules/caddyhttp/reverseproxy/client_disconnect_test.go b/modules/caddyhttp/reverseproxy/client_disconnect_test.go
+--- a/modules/caddyhttp/reverseproxy/client_disconnect_test.go
++++ b/modules/caddyhttp/reverseproxy/client_disconnect_test.go
+@@ -12,3 +12,3 @@
+-	"github.com/quic-go/quic-go/http3"
++	"github.com/sagernet/quic-go/http3"
+ 	"go.uber.org/zap"
+ 	"go.uber.org/zap/zapcore"

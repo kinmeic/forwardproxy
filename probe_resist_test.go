@@ -102,6 +102,16 @@ func TestGETAuthWrongProbeResist(t *testing.T) {
 	}
 }
 
+func checkRedirect(t *testing.T, resp *http.Response, addr, path string) {
+	t.Helper()
+	want := "https://" + addr + path
+	if resp.StatusCode != http.StatusPermanentRedirect || resp.Header.Get("Location") != want {
+		t.Fatalf("expected 308 redirect to %s, got %d %q", want, resp.StatusCode, resp.Header.Get("Location"))
+	}
+	// Each server redirects to its own address. Compare all remaining headers.
+	resp.Header.Del("Location")
+}
+
 // test that responses on http redirect port are same
 func TestGETAuthWrongProbeResistRedir(t *testing.T) {
 	const useTLS = false
@@ -112,13 +122,11 @@ func TestGETAuthWrongProbeResistRedir(t *testing.T) {
 			responseProbeResist, rPRerr := getViaProxy(caddyTestTarget.addr, resource, changePort(caddyForwardProxyProbeResist.addr, caddyForwardProxyProbeResist.httpRedirPort), httpProxyVer, wrongCreds, useTLS)
 			// get response from reference server without forwardproxy and compare them
 			responseReference, rRerr := getViaProxy(caddyTestTarget.addr, resource, changePort(caddyDummyProbeResist.addr, caddyDummyProbeResist.httpRedirPort), httpProxyVer, wrongCreds, useTLS)
-			if (rPRerr == nil && rRerr != nil) || (rPRerr != nil && rRerr == nil) {
+			if rPRerr != nil || rRerr != nil {
 				t.Fatalf("Reference error: %s. Probe resist error: %s", rRerr, rPRerr)
 			}
-			if responseProbeResist.StatusCode != responseReference.StatusCode {
-				t.Fatalf("Expected response: %d, Got: %d\n",
-					responseReference.StatusCode, responseProbeResist.StatusCode)
-			}
+			checkRedirect(t, responseProbeResist, caddyForwardProxyProbeResist.addr, resource)
+			checkRedirect(t, responseReference, caddyDummyProbeResist.addr, resource)
 			if err := responsesAreEqual(responseProbeResist, responseReference); err != nil {
 				t.Fatal(err)
 			}
@@ -134,10 +142,8 @@ func TestGETAuthWrongProbeResistRedir(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if responseProbeResist.StatusCode != responseReference.StatusCode {
-				t.Fatalf("Expected response: %d, Got: %d\n",
-					responseReference.StatusCode, responseProbeResist.StatusCode)
-			}
+			checkRedirect(t, responseProbeResist, caddyForwardProxyProbeResist.addr, resource)
+			checkRedirect(t, responseReference, caddyDummyProbeResist.addr, resource)
 			if err = responsesAreEqual(responseProbeResist, responseReference); err != nil {
 				t.Fatal(err)
 			}
@@ -256,10 +262,8 @@ func TestConnectAuthWrongProbeResistRedir(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if responseProbeResist.StatusCode != responseReference.StatusCode {
-					t.Fatalf("Expected response: %d, Got: %d\n",
-						responseReference.StatusCode, responseProbeResist.StatusCode)
-				}
+				checkRedirect(t, responseProbeResist, caddyForwardProxyProbeResist.addr, "/")
+				checkRedirect(t, responseReference, caddyDummyProbeResist.addr, "/")
 				if err = responsesAreEqual(responseProbeResist, responseReference); err != nil {
 					t.Fatal(err)
 				}
@@ -275,10 +279,8 @@ func TestConnectAuthWrongProbeResistRedir(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if responseProbeResist.StatusCode != responseReference.StatusCode {
-					t.Fatalf("Expected response: %d, Got: %d\n",
-						responseReference.StatusCode, responseProbeResist.StatusCode)
-				}
+				checkRedirect(t, responseProbeResist, caddyForwardProxyProbeResist.addr, "/")
+				checkRedirect(t, responseReference, caddyDummyProbeResist.addr, "/")
 				if err = responsesAreEqual(responseProbeResist, responseReference); err != nil {
 					t.Fatal(err)
 				}

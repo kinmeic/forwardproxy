@@ -166,15 +166,15 @@ func (c *caddyTestServer) redirServer() *caddyhttp.Server {
 		Listen: []string{":" + c.httpRedirPort},
 		Routes: caddyhttp.RouteList{
 			{
-				Handlers: []caddyhttp.MiddlewareHandler{
-					caddyhttp.StaticResponse{
+				HandlersRaw: []json.RawMessage{
+					caddyconfig.JSONModuleObject(caddyhttp.StaticResponse{
 						StatusCode: caddyhttp.WeakString(strconv.Itoa(http.StatusPermanentRedirect)),
 						Headers: http.Header{
-							"Location":   []string{"https://" + c.addr + "/{http.request.uri}"},
+							"Location":   []string{"https://" + c.addr + "{http.request.uri}"},
 							"Connection": []string{"close"},
 						},
 						Close: true,
-					},
+					}, "handler", "static_response", nil),
 				},
 			},
 		},
@@ -342,7 +342,7 @@ func TestMain(m *testing.M) {
 
 	// build final config
 	cfg := &caddy.Config{
-		Admin: &caddy.AdminConfig{Disabled: true},
+		Admin: &caddy.AdminConfig{Disabled: true, Config: &caddy.ConfigSettings{Persist: &falseBool}},
 		AppsRaw: caddy.ModuleMap{
 			"http": httpAppJSON,
 			"tls":  tlsAppJSON,
